@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>WASM Demo</title>
+  </head>
+  <body>
+    <canvas id="canvas" width=600 height=600></canvas>
+    
+    <script type="module">
+      // TODO:
+      // - harware accelerated canvas update
+      //     - harware accelerated graphics instead of software rendering altogether
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+
+      const preloadedFiles = new Map();
+      
+      async function preloadFile(path) {
+          const response = await fetch(path);
+          if (!response.ok) throw new Error(`Fetch failed: ${response.status}`);
+          preloadedFiles.set(path, new Uint8Array(await response.arrayBuffer()));
+      }
+
+      await preloadFile("/assets/apple.bmp");
+      await preloadFile("/assets/pack1.asset");
+
+
+      function print_cstring(cstr_ptr) {
+          const memory_buffer = instance.exports.memory.buffer;
+          const mem = new Uint8Array(memory_buffer);
+          
+          let len = 0;
+          let ptr = cstr_ptr;
+          while (mem[ptr] != 0) {
+              len++;
+              ptr++;
+          }
+
+          const bytes = new Uint8Array(memory_buffer, cstr_ptr, len);
+          const message = new TextDecoder().decode(bytes);
+          console.log(message);
+      }
+
+      function load_asset_file(strLen, strPtr, memoryCap, memoryPtr) {
+          // provide file loading for the wasm module
+          const memory = instance.exports.memory;
+          const bytes = new Uint8Array(memory.buffer);
+
+          const pathBytes = bytes.subarray(strPtr, strPtr + strLen);
+          const path = new TextDecoder().decode(pathBytes);
+
+          const file_contents = preloadedFiles.get(path);
+
+          if (!file_contents || file_contents.length > memoryCap) {
+                return 0;
+          }
+
+          const current = new Uint8Array(memory.buffer);
+          current.set(file_contents, memoryPtr);
+
+          return file_contents.length;
+      }
+      
+      const importObject = {
+        env: {
+            print_cstring: (x) => print_cstring(x),
+            js_load_asset_file: (x, y, z, w) => load_asset_file(x, y, z, w),
+            get_timestamp_ms: () => performance.now(),
+        },
+      };
+      const bytes = await fetch("wasm_main_ttt.wasm").then(r => r.arrayBuffer());
+      const { instance } = await WebAssembly.instantiate(bytes, importObject);
+      let inputBufferPtr = instance.exports.get_input_buffer_ptr();
+      let wasmInputView = new Uint8Array(instance.exports.memory.buffer, inputBufferPtr, 300);
+
+      let mouseX = 0.0;
+      let mouseY = 0.0;
+
+      // NOTE: the game input key codes are based on Win32 API VK_ codes,
+      // different from js codes. We choose to convert the values here, in js layer.
+      const KEY_MAP = {
+        "Space"     : 0x20, // VK_SPACE
+        "ArrowLeft" : 0x25, // VK_LEFT
+        "ArrowUp"   : 0x26, // VK_UP
+        "ArrowRight": 0x27, // VK_RIGHT
+        "ArrowDown" : 0x28, // VK_DOWN
+        "KeyA": 0x41, // VK_A
+        "KeyD": 0x44, // VK_D
+        "KeyS": 0x53, // VK_S
+        "KeyW": 0x57, // VK_W
+        "F1": 0x70,
+        "F2": 0x71,
+        "F3": 0x72,
+        "F4": 0x73,
+        "F5": 0x74,
+        "F6": 0x75,
+        "F7": 0x76,
+        "F8": 0x77,
+        "F9": 0x78,
+        "F10": 0x79,
+        "F11": 0x7A,
+        "F12": 0x7B,
+      };
+
+      const MOUSE_MAP = {
+        0: 0x01, // VK_LBUTTON
+        2: 0x02, // VK_RBUTTON
+        1: 0x04, // VK_MBUTTON
+      };
+
+      // NOTE: "contextmenu" comes up when right click is pressed on the canvas, we prevent it
+      window.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+      });
+
+      window.addEventListener("keydown", (e) => {
+        const vkCode = KEY_MAP[e.code];
+        if (!e.repeat &&vkCode !== undefined) {
+            wasmInputView[vkCode] <<= 1;
+            wasmInputView[vkCode] |= 1;
+        }
+      });
+      window.addEventListener("keyup", (e) => {
+        const vkCode = KEY_MAP[e.code];
+        if (!e.repeat && vkCode !== undefined) {
+            wasmInputView[vkCode] <<= 1;
+        }
+      });
+      window.addEventListener("mousedown", (e) => {
+        const vkCode = MOUSE_MAP[e.button];
+        if (vkCode !== undefined) {
+            wasmInputView[vkCode] <<= 1;
+            wasmInputView[vkCode] |= 1;
+        }
+      });
+      window.addEventListener("mouseup", (e) => {
+        const vkCode = MOUSE_MAP[e.button];
+        if (vkCode !== undefined) {
+            wasmInputView[vkCode] <<= 1;
+        }
+      });
+      window.addEventListener("mousemove", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        mouseX = e.clientX - rect.left;
+        mouseY = e.clientY - rect.top;
+      });
+
+      (() => {
+          let prev = window.performance.now();
+          
+          function main(timestamp) {
+              let delta = (timestamp - prev)*0.001; // ms to s
+              let stopMain = window.requestAnimationFrame(main);
+              const width = 600;
+              const height = 600;
+
+              const ptr = instance.exports.update_and_render(600, 600, delta, mouseX, mouseY);
+
+              // NOTE: if wasm module calls memory.grow(), we have to re-compute pointers.
+              // Since we don't know when the module will grow memory, we might as well
+              // recompute pointers every frame.
+              const memory = instance.exports.memory;
+              inputBufferPtr = instance.exports.get_input_buffer_ptr();
+              wasmInputView = new Uint8Array(memory.buffer, inputBufferPtr, 300);
+
+              const byteLength = width * height * 4;
+              const pixels = new Uint8ClampedArray(memory.buffer, ptr, byteLength);
+              const imgData = new ImageData(pixels, width, height);
+              
+              ctx.putImageData(imgData, 0, 0);
+              prev = timestamp;
+        }
+        window.requestAnimationFrame(main);
+      })();
+    </script>
+  </body>
+</html>

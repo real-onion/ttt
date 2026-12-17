@@ -1,0 +1,14 @@
+/assets/test
+/retired
+/misc
+/build
+/android-native/jniLibs
+/android-native/obj
+android/.keystore
+/android/build
+/android/jniLibs
+/android/obj
+wasm/wasm_main_ttt.o
+wasm/wasm_main_ttt.wasm
+src/project_image_render.h
+src/sim_region.h
