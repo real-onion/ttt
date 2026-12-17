@@ -2,7 +2,7 @@
 > In VERY early stage of development! Expect unfinished, broken and buggy code.
 
 # About this project
-A cross-platform game engine written (mostly) from scratch in C. Features software rendering, hardware rendering, gui, profiler and other things. Striving to be a small and performant engine with minimal dependencies.
+A cross-platform game engine written (mostly) from scratch in C. Features software rendering, hardware rendering, gui, profiler and other things. Striving to be a small and performant engine with minimal dependencies. As for what 'ttt' stands for - it's a mystery.
 
 Currently supported platforms:
 - Windows
