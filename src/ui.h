@@ -103,6 +103,7 @@ struct UI_widget
     UI_key key;
 
     UI_size size[UI_AXIS_COUNT]; // semantic size, translated later into actual bounds
+    
      // NOTE: padding and child_gap can be negative, not sure if that's useful yet
     UI_padding padding;
     i32 child_gap;
@@ -112,7 +113,28 @@ struct UI_widget
     rect2 bounds; // screen-space, calculated at the end of frame
     v4 color;
     string str;
+    string tooltip;
 };
+
+typedef enum UI_signal_flags UI_signal_flags;
+enum UI_signal_flags
+{
+    UI_signal_clicked   = (1 << 0), // pressed and released
+    UI_signal_hovering  = (1 << 1),
+    UI_signal_pressed   = (1 << 2),
+    UI_signal_released  = (1 << 3),
+};
+
+typedef struct UI_signal UI_signal;
+struct UI_signal
+{
+    UI_signal_flags flags;
+};
+
+static b32 UI_Clicked(UI_signal signal)  { return signal.flags & UI_signal_clicked; }
+static b32 UI_Hovering(UI_signal signal) { return signal.flags & UI_signal_hovering; }
+static b32 UI_Pressed(UI_signal signal)  { return signal.flags & UI_signal_pressed; }
+static b32 UI_Released(UI_signal signal) { return signal.flags & UI_signal_released; }
 
 typedef struct UI_hash_slot UI_hash_slot;
 struct UI_hash_slot
@@ -161,6 +183,13 @@ struct UI_state
 
     u32 current_padding_index;
     UI_padding padding[16];
+
+    u32 current_tooltip_index;
+    const char *tooltip[16];
+
+    b32 is_tooltip_active;
+    string active_tooltip;
+    v2 active_tooltip_pos;
 
     UI_widget *root;
 };
@@ -256,6 +285,42 @@ static UI_padding GetTopPadding()
     return result;
 }
 
+#define UI_Tooltip(cstr) Defer(UI_PushTooltip(cstr), UI_PopTooltip())
+#define UI_Tooltipf(cstr, ...) Defer(UI_PushTooltipf(cstr, __VA_ARGS__), UI_PopTooltip())
+static void UI_PushTooltip(const char *cstr)
+{
+    UI_state *ui_state = &global_ui_state;
+    
+    ui_state->tooltip[++ui_state->current_tooltip_index] = cstr;
+    ASSERT(ui_state->current_tooltip_index < ARRAY_LENGTH(ui_state->tooltip));
+}
+static void UI_PushTooltipf(const char *fmt, ...)
+{
+    u8 buffer[4096];
+    va_list args;
+    va_start(args, fmt);
+    u32 length = vsnprintf((char *)buffer, sizeof(buffer), fmt, args);
+    va_end(args);
+
+    UI_state *ui_state = &global_ui_state;
+    
+    ui_state->tooltip[++ui_state->current_tooltip_index] = (char *)buffer;
+    ASSERT(ui_state->current_tooltip_index < ARRAY_LENGTH(ui_state->tooltip));
+}
+static void UI_PopTooltip()
+{
+    UI_state *ui_state = &global_ui_state;
+    
+    ui_state->current_tooltip_index--;
+    ASSERT(ui_state->current_tooltip_index < ARRAY_LENGTH(ui_state->tooltip));
+}
+static const char* GetTopTooltip()
+{
+    u32 index = global_ui_state.current_tooltip_index;
+    const char *result = global_ui_state.tooltip[index];
+    return result;
+}
+
 STATIC_ASSERT(ARRAY_LENGTH(Member(UI_state, build_arena)) == 2);
 static MemoryArena* UI_GetBuildArena()
 {
@@ -319,16 +384,20 @@ static UI_widget* GetWidgetFromHashTable(UI_key key)
     return result;
 }
 
+// TODO: move to memory_arena.h
 static string ArenaPushCString(MemoryArena *arena, const char *cstr)
 {
     string result = String(0, (u8 *)arena->base + arena->used);
-    while (*cstr && arena->used < arena->size)
+    if (cstr)
     {
-        u8 *ch = arena->used + (u8 *)arena->base;
-        *ch = *cstr;
-        arena->used++;
-        cstr++;
-        result.count++;
+        while (*cstr && arena->used < arena->size)
+        {
+            u8 *ch = arena->used + (u8 *)arena->base;
+            *ch = *cstr;
+            arena->used++;
+            cstr++;
+            result.count++;
+        }
     }
     return result;
 }
@@ -382,6 +451,7 @@ static UI_widget* WidgetFromHashKey(UI_key key, b32 flags, v4 color, string str)
     result->flags = flags;
     result->layout_direction = GetTopDirection();
     result->padding = GetTopPadding();
+    result->tooltip = ArenaPushCString(arena, GetTopTooltip());
     
     //
     
@@ -480,6 +550,8 @@ static UI_widget* WidgetFromCString(b32 flags, v4 color, const char *cstr)
 static void UI_Begin(input_state *input, CommandBuffer *cmdBuff, font_info *font, u32 width, u32 height, UI_padding padding, u32 child_gap)
 {
     UI_state *ui_state = &global_ui_state;
+
+    ui_state->is_tooltip_active = false;
     
     ui_state->input = input;
     ui_state->cmdBuff = cmdBuff;
@@ -566,11 +638,12 @@ static void DrawStringAt(CommandBuffer *cmdBuff, font_info *font, v4 color, rect
     }
 }
 
-static b32 GetSignalFromWidget(UI_widget *widget)
+static UI_signal GetSignalFromWidget(UI_widget *widget)
 {
     UI_state *ui_state = &global_ui_state;
     
-    u32 result = false;
+    UI_signal result = {};
+
 
     input_state *input = ui_state->input;
     u32 flags = widget->flags;
@@ -580,6 +653,10 @@ static b32 GetSignalFromWidget(UI_widget *widget)
     b32 mouse_inside_widget = IsInRect2(widget->bounds, mouse_pos);
     b32 mouse_went_down = KeyWasPressed(input, INPUT_MOUSE1);
     b32 mouse_went_up = KeyWasReleased(input, INPUT_MOUSE1);
+    b32 clicked = false;
+
+    b32 mouse_went_down_inside = mouse_went_down && mouse_inside_widget;
+    b32 mouse_went_up_inside = mouse_went_up && mouse_inside_widget;
 
     if (flags & UI_clickable)
     {
@@ -594,7 +671,7 @@ static b32 GetSignalFromWidget(UI_widget *widget)
             {
                 if (mouse_inside_widget && KeysMatch(ui_state->hot_widget, key))
                 {
-                    result = true;
+                    clicked = true;
                 }
                 ui_state->active_widget.value = 0;
             }
@@ -608,72 +685,86 @@ static b32 GetSignalFromWidget(UI_widget *widget)
         }
     }
 
+    if (mouse_inside_widget && widget->tooltip.count > 0)
+    {
+        ui_state->is_tooltip_active = true;
+        ui_state->active_tooltip = widget->tooltip;
+        ui_state->active_tooltip_pos = mouse_pos;
+    }
+
+
+    result.flags = clicked                << 0 |
+                   mouse_inside_widget    << 1 |
+                   mouse_went_down_inside << 2 |
+                   mouse_went_up_inside   << 3;
+
     return result;
 }
 
-static b32 UI_Widget(u32 flags, v4 color, const char *cstr)
+static UI_signal UI_Widget(u32 flags, v4 color, const char *cstr)
 {
     UI_widget *widget = WidgetFromCString(flags, color, cstr);
 
-    u32 result = GetSignalFromWidget(widget);
+    UI_signal result = GetSignalFromWidget(widget);
 
     return result;
 }
 
-static b32 UI_Button(v4 color, const char *cstr)
+static UI_signal UI_Button(v4 color, const char *cstr)
 {
     UI_state *ui_state = &global_ui_state;
     
     u32 flags = UI_draw_background | UI_draw_text | UI_clickable;
-    b32 result = UI_Widget(flags, color, cstr);
+    UI_signal result = UI_Widget(flags, color, cstr);
     return result;
 }
 
-static b32 UI_Box(v4 color, const char *cstr)
+static UI_signal UI_Box(v4 color, const char *cstr)
 {
     UI_state *ui_state = &global_ui_state;
     
     u32 flags = UI_draw_background;
-    b32 result = UI_Widget(flags, color, cstr);
+    UI_signal result = UI_Widget(flags, color, cstr);
     return result;
 }
 
-static b32 UI_Boxf(v4 color, const char *fmt, ...)
+// TODO: add type checking for functions that take format strings?
+static UI_signal UI_Boxf(v4 color, const char *fmt, ...)
 {
     UI_state *ui_state = &global_ui_state;
     
     u8 buffer[4096];
     va_list args;
     va_start(args, fmt);
-    u32 length = stbsp_vsnprintf((char*)buffer, sizeof(buffer), fmt, args);
+    u32 length = vsnprintf((char *)buffer, sizeof(buffer), fmt, args);
     va_end(args);
     
     u32 flags = UI_draw_background;
-    b32 result = UI_Widget(flags, color, (char *)buffer);
+    UI_signal result = UI_Widget(flags, color, (char *)buffer);
     return result;
 }
 
-static b32 UI_Text(v4 color, const char *cstr)
+static UI_signal UI_Text(v4 color, const char *cstr)
 {
     UI_state *ui_state = &global_ui_state;
     
     u32 flags = UI_draw_text;
-    b32 result = UI_Widget(flags, color, cstr);
+    UI_signal result = UI_Widget(flags, color, cstr);
     return result;
 }
 
-static b32 UI_Textf(v4 color, const char *fmt, ...)
+static UI_signal UI_Textf(v4 color, const char *fmt, ...)
 {
     UI_state *ui_state = &global_ui_state;
     
     u8 buffer[4096];
     va_list args;
     va_start(args, fmt);
-    u32 length = stbsp_vsnprintf((char*)buffer, sizeof(buffer), fmt, args);
+    u32 length = vsnprintf((char *)buffer, sizeof(buffer), fmt, args);
     va_end(args);
 
-    // NOTE: buffer is always null-terminated, according to documentation
-    b32 result = UI_Text(color, (char *)buffer);
+    // NOTE: buffer should be null-terminated
+    UI_signal result = UI_Text(color, (char *)buffer);
     return result;
 }
 
@@ -816,6 +907,17 @@ static void UI_End()
     rect2 bounds = root->bounds;
     CalculateBounds(bounds, root);
     DrawWidget(root->first);
+
+    if (ui_state->is_tooltip_active)
+    {
+        CommandBuffer *cmdBuff = ui_state->cmdBuff;
+        font_info *font = ui_state->font;
+        v4 color = V4(0.7f, 1, 0.5f, 1);
+        bounds = Rect2MinDim(ui_state->active_tooltip_pos, V2(300, 25));
+        string str = ui_state->active_tooltip;
+        DrawStringAt(cmdBuff, font, color, bounds, str);
+    }
+    
     return;
 }
 

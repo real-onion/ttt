@@ -4,13 +4,40 @@
 // 2026-11-04, onion
 //
 
+#if defined(_MSC_VER)
+# define COMPILER_MSVC 1
+#elif defined(__clang__)
+# define COMPILER_CLANG 1
+#else
+# error Compiler is not supported
+#endif
+
+#if !defined(COMPILER_MSVC)
+# define COMPILER_MSVC 0
+#endif
+#if !defined(COMPILER_CLANG)
+# define COMPILER_CLANG 0
+#endif
+
+
+#if COMPILER_MSVC
+# define Trap() __debugbreak()
+#elif COMPILER_CLANG
+# define Trap() __builtin_trap()
+#else
+# error Undefined trap intrinsic for this compiler
+#endif
+
+// NOTE: can't be disabled, unlike regular asserts
+#define ALWAYS_ASSERT(e) do { if (!(e)) {Trap();}} while(0)
+
 #ifdef ENABLE_ASSERTS
-#define ASSERT(e) if(!(e)) { *(volatile int *)0 = 0; } // TODO: proper assert
+# define ASSERT(e) ALWAYS_ASSERT(e)
 #else
 // TODO: One thing to keep in mind when using asserts is that when they're
 // disabled/compiled out of the program any function calls inside asserts that
 // you may rely on will also be compiled out. So you have to be careful not to
-// put functions in asserts, but we can also make it so that we don't have to
+// put function calls in asserts, but we can also make it so that we don't have to
 // worry about that. If instead of completely removing asserts we define them to
 // be the following: ...
 #define ASSERT(e) (void)(e)
@@ -18,7 +45,7 @@
 // that don't have side effects, while leaving the needed function calls in place.
 // _This needs to be tested_.
 
-// #define ASSERT(e)
+// # define ASSERT(e)
 #endif
 
 #define INVALID_CODE_PATH ASSERT(!"This code path is invalid!")
@@ -28,7 +55,6 @@
 #define STATIC_ASSERT(condition) static u8 GLUE(static_assert__at_line_, __LINE__)[(condition)?1:-1]
 
 #define ARRAY_LENGTH(a) (sizeof(a) / sizeof(a[0]))
-
 #define ABS(a) ((a) > 0 ? (a) : (-(a)))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
@@ -41,6 +67,8 @@
 #define TERABYTES(gb) (1024ull*(GIGABYTES(gb)))
 
 #define Defer(begin, end) for (i32 _i_ = ((begin), 0); !_i_; _i_++, (end))
+
+#define ShootYourselfInTheFoot() do { *(volatile int *)0 = 0; } while(0)
 
 #include "base_types.h"
 

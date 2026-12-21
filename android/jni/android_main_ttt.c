@@ -222,7 +222,7 @@ void android_main(android_app *app)
             //LOG("%d, %d, %d\n", p->width, p->height, p->stride);
             
             BEGIN_TIME_BLOCK("Game Update");
-            UpdateProjectSnakeGame(state);
+            UpdateProject(state);
             END_TIME;
 
             BEGIN_TIME_BLOCK("Render");

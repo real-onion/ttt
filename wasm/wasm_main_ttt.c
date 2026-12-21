@@ -14,14 +14,14 @@ static void print_fmt(const char *fmt, ...)
 
     va_start(args, fmt);
 
-    stbsp_vsnprintf((char*)temp, sizeof(temp), fmt, args);
+    vsnprintf((char *)temp, sizeof(temp), fmt, args);
 
     va_end(args);
     print_cstring(temp);
 }
 
 
-// NOTE: Allocates memory in zero-initialized pages
+// NOTE: Allocates memory in zero-initialized pages. Returns number of allocated bytes
 static void* WasmAlloc(size_t size_in_bytes)
 {
     void *result = 0;

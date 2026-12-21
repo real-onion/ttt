@@ -3,7 +3,13 @@ win32_main_ttt.c - win32 entry point
 2023-08-10, onion
 */
 
-#include "ttt.c"
+// #include "ttt.c"
+#include "../base/base.h"
+#include "platform_interface.h"
+#include "simple_math.h"
+#include "simple_parser.h"
+#include "simple_image.h"
+#include "command_buffer.h"
 
 #include "platform_simple_renderer.h"
 

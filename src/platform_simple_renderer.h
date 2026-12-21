@@ -172,7 +172,6 @@ static void MakeSphereNormalMap(SimpleImage *bitmap, f32 roughness)
     f32 inv_width  = 1.0f / (1.0f - bitmap->width);
     f32 inv_height = 1.0f / (1.0f - bitmap->height);
     
-    
     uptr row = (uptr)bitmap->pixels;
     for (i32 y = 0; y < bitmap->height; y++)
     {

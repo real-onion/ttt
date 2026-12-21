@@ -170,12 +170,12 @@ static void DrawDebugInfo(SharedState *shared_state, project_snake *state, f32 d
     UI_Begin(&shared_state->input, &shared_state->cmdBuff, &state->font, width, height, root_padding, 20);
 
     i32 ms = (i32)(delta_time * 1000.0f);
-    UI_Width(UI_px(270)) UI_Height(UI_px(50))
+    UI_Width(UI_px(270)) UI_Height(UI_px(30))
         UI_Textf(V4(1, 1, 1, 1), "frame time: %dms###frame timer", ms);
 
 
     UI_widget *bar;
-    UI_Width(UI_px(500)) UI_Height(UI_px(100)) UI_Padding(2, 0, 2, 0)
+    UI_Width(UI_px(500)) UI_Height(UI_px(50)) UI_Padding(2, 0, 2, 0)
     {
         bar = WidgetFromCString(UI_draw_background, V4(0.925f, 0.325f, 0.325f, 1.0f), "bar");
     }
@@ -216,8 +216,11 @@ static void DrawDebugInfo(SharedState *shared_state, project_snake *state, f32 d
             {
                 measured_time *time = active_timings->times + i;
                 f32 r = (f32)((f64)time->elapsed_cycles/(f64)cycle_budget);
+                f32 portion_of_frame_time = (f32)((f64)time->elapsed_cycles/(f64)active_timings->total_cycle_count);
 
-                UI_Width(UI_RelativeSize(r)) UI_Height(UI_RelativeSize(1.0f))
+                UI_Width(UI_RelativeSize(r))
+                    UI_Height(UI_RelativeSize(1.0f))
+                    UI_Tooltipf("%s (%llu cycles, %f%%)", time->label, time->elapsed_cycles, portion_of_frame_time * 100.f)
                     UI_Boxf(color_list[i%(ARRAY_LENGTH(color_list))], "box%d", i);
             }
         }
@@ -225,14 +228,14 @@ static void DrawDebugInfo(SharedState *shared_state, project_snake *state, f32 d
 
     u32 total = state->profile_storage.count;
     u32 active_snapshot = (state->profile_storage.count - (state->profile_storage.last_index - state->profile_storage.active_index - (state->profile_storage.last_index < state->profile_storage.active_index ? 1 : 0))) % (state->profile_storage.count+1);
-    UI_Width(UI_px(270)) UI_Height(UI_px(50))
+    UI_Width(UI_px(270)) UI_Height(UI_px(20))
         UI_Textf(V4(1, 1, 1, 1), "%d / %d###snapshot index display", active_snapshot, total);
 
     // UI_Width(UI_px(270)) UI_Height(UI_px(50))
     //     UI_Textf(V4(1, 1, 1, 1), "%d / %d###xd", state->profile_storage.last_index, state->profile_storage.active_index);
     
     UI_Width(UI_px(30)) UI_Height(UI_px(20))
-    if (UI_Button(V4(.75f, .75f, .75f, 1), "<"))
+    if (UI_Pressed(UI_Button(V4(.75f, .75f, .75f, 1), "<")))
     {
         state->stop_collecting_snapshots = true;
         SetPreviousSnapshotActive(&state->profile_storage);
